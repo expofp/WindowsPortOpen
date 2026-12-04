@@ -30,6 +30,7 @@ const (
 // Config lives in config.json next to the executable.
 type Config struct {
 	Port           int    `json:"port"`
+	Path           string `json:"path"`
 	PasswordHash   string `json:"password_hash"`
 	RuleName       string `json:"rule_name"`
 	DefaultExpiry  string `json:"default_expiry"`
@@ -40,6 +41,7 @@ type Config struct {
 func DefaultConfig() *Config {
 	return &Config{
 		Port:           defaultPort,
+		Path:           "/",
 		RuleName:       defaultRuleName,
 		DefaultExpiry:  "7d",
 		MaxFailures:    5,
@@ -49,10 +51,58 @@ func DefaultConfig() *Config {
 
 var ruleNameRe = regexp.MustCompile(`^[A-Za-z0-9_.\-]{1,100}$`)
 
+var urlPathRe = regexp.MustCompile(`^/[A-Za-z0-9._~\-/]{0,200}$`)
+
+// normalizeURLPath turns "secret", "/secret/" etc. into "/secret".
+func normalizeURLPath(p string) (string, error) {
+	p = strings.TrimSpace(p)
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	if t := strings.TrimRight(p, "/"); t != "" {
+		p = t
+	} else {
+		p = "/"
+	}
+	if !urlPathRe.MatchString(p) || strings.Contains(p, "//") || strings.Contains(p+"/", "/./") || strings.Contains(p+"/", "/../") {
+		return "", fmt.Errorf("path %q: use letters, digits and . _ ~ - / only, e.g. /jasl128sadbpaisdjbs", p)
+	}
+	return p, nil
+}
+
+// NewConfig is the config for a fresh install: defaults plus a random path.
+func NewConfig() (*Config, error) {
+	c := DefaultConfig()
+	p, err := randomURLPath()
+	if err != nil {
+		return nil, err
+	}
+	c.Path = p
+	return c, nil
+}
+
+// randomURLPath returns a hard-to-guess path like /k3v9q0w2m8x1c7z4b6n5.
+func randomURLPath() (string, error) {
+	const chars = "abcdefghijklmnopqrstuvwxyz0123456789"
+	b := make([]byte, 20)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	for i := range b {
+		b[i] = chars[int(b[i])%len(chars)]
+	}
+	return "/" + string(b), nil
+}
+
 func (c *Config) Validate() error {
 	if c.Port < 1 || c.Port > 65535 {
 		return fmt.Errorf("port %d is out of range 1-65535", c.Port)
 	}
+	p, err := normalizeURLPath(c.Path)
+	if err != nil {
+		return err
+	}
+	c.Path = p
 	if !ruleNameRe.MatchString(c.RuleName) {
 		return fmt.Errorf("rule_name %q: use only letters, digits, '_', '-', '.'", c.RuleName)
 	}

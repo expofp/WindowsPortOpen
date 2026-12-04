@@ -277,3 +277,61 @@ func TestLockout(t *testing.T) {
 		t.Fatalf("after lockout: %d", w.Code)
 	}
 }
+
+func TestURLPath(t *testing.T) {
+	ok := map[string]string{
+		"":                      "/",
+		"/":                     "/",
+		"jasl128sadbpaisdjbs":   "/jasl128sadbpaisdjbs",
+		"/jasl128sadbpaisdjbs/": "/jasl128sadbpaisdjbs",
+		"/a/b-c_d.e~f":          "/a/b-c_d.e~f",
+	}
+	for in, want := range ok {
+		if got, err := normalizeURLPath(in); err != nil || got != want {
+			t.Errorf("normalizeURLPath(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"/a b", "/a?b", "/a//b", "/../x", "/a/./b", "/a%20b", "/<x>"} {
+		if got, err := normalizeURLPath(in); err == nil {
+			t.Errorf("normalizeURLPath(%q) = %q; want error", in, got)
+		}
+	}
+	c1, _ := NewConfig()
+	c2, _ := NewConfig()
+	if len(c1.Path) != 21 || c1.Path == c2.Path || c1.Validate() != nil {
+		t.Errorf("NewConfig paths %q %q", c1.Path, c2.Path)
+	}
+}
+
+func TestSecretPath(t *testing.T) {
+	env := newTestEnv(t)
+	env.app.Cfg.Path = "/jasl128sadbpaisdjbs"
+	env.app.Init()
+	h := env.app.Handler()
+	get := func(p string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", p, nil)
+		r.RemoteAddr = "198.51.100.23:1"
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	for _, p := range []string{"/", "/jasl", "/jasl128sadbpaisdjbsX", "/favicon.ico"} {
+		if w := get(p); w.Code != 404 {
+			t.Errorf("GET %s = %d, want 404", p, w.Code)
+		}
+	}
+	for _, p := range []string{"/jasl128sadbpaisdjbs", "/jasl128sadbpaisdjbs/"} {
+		w := get(p)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `action="/jasl128sadbpaisdjbs"`) {
+			t.Errorf("GET %s = %d or form does not post back to the path", p, w.Code)
+		}
+	}
+	form := url.Values{"address": {"198.51.100.23"}, "expiry": {"7d"}, "password": {"secret-pw"}, "action": {"allow"}}
+	r := httptest.NewRequest("POST", "/", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 404 || env.rule().Enabled {
+		t.Errorf("POST / must be 404 and change nothing, got %d", w.Code)
+	}
+}

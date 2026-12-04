@@ -4,7 +4,7 @@ A small web page on a Windows server that lets you add your IP address to a Wind
 
 ![page](docs/page.png)
 
-- Open `http://<server>:22912/`. The IP field is filled in with the address you're connecting from.
+- Open the page, e.g. `http://ssm6.example.com:22912/k3v9q0w2m8x1c7z4b6n5`. The IP field is filled in with the address you're connecting from.
 - Pick how long to allow it (**7 days** by default, or 30 days, 1 year or permanent), enter the password and press **Allow**.
 - Your address is added to the firewall rule **`TRUSTED_IPS`**, which allows **all inbound traffic** (any protocol, any port) from the listed addresses.
 - **Disallow** removes the address. Expired addresses are removed automatically.
@@ -21,12 +21,17 @@ New-Item -ItemType Directory C:\WindowsPortOpen -Force | Out-Null
 Invoke-WebRequest https://github.com/expofp/WindowsPortOpen/releases/latest/download/WindowsPortOpen.exe -OutFile C:\WindowsPortOpen\WindowsPortOpen.exe
 cd C:\WindowsPortOpen
 .\WindowsPortOpen.exe install                 # asks for the page password
-# .\WindowsPortOpen.exe install -port 23000   # to use another port
+```
+
+`install` prints the page address. The page lives on a **random secret path** like `/k3v9q0w2m8x1c7z4b6n5`, and every other URL returns 404, so scanners can't find it. Bookmark the address or share it with your team. To choose the port or path yourself:
+
+```powershell
+.\WindowsPortOpen.exe install -port 12321 -path /jasl128sadbpaisdjbs
 ```
 
 `install` does the following:
 
-1. writes `config.json` (port, password hash);
+1. writes `config.json` (port, secret path, password hash);
 2. limits the folder to Administrators and SYSTEM (the service runs as SYSTEM from it);
 3. creates the firewall rule `WindowsPortOpen-HTTP`, which opens the page's port to everyone;
 4. creates the firewall rule `TRUSTED_IPS` (disabled while the list is empty);
@@ -38,7 +43,7 @@ If the server is in a cloud (AWS security group, Azure NSG, etc.), allow the pag
 
 Until you do this, RDP is still open to everyone through Windows' built-in *Remote Desktop* rules.
 
-1. Open `http://<server>:22912/` from your computer and press **Allow**.
+1. Open the page from your computer and press **Allow**.
 2. On the server:
 
    ```powershell
@@ -72,6 +77,7 @@ Get-Content C:\WindowsPortOpen\WindowsPortOpen.log -Tail 30 -Wait
 ```json
 {
   "port": 22912,
+  "path": "/k3v9q0w2m8x1c7z4b6n5",
   "password_hash": "pbkdf2-sha256$...",
   "rule_name": "TRUSTED_IPS",
   "default_expiry": "7d",
@@ -83,17 +89,19 @@ Get-Content C:\WindowsPortOpen\WindowsPortOpen.log -Tail 30 -Wait
 | Key | Meaning |
 |---|---|
 | `port` | Port of the web page. |
+| `path` | URL path of the page. Any other path returns 404. Generated at random on a fresh install; `/` serves the page at the root. |
 | `password_hash` | Set it with `install` or `passwd`, not by hand. |
 | `rule_name` | Name of the firewall rule holding the trusted IPs. |
 | `default_expiry` | Preselected choice on the page: `7d`, `30d`, `1y` or `permanent`. |
 | `max_failures`, `lockout_minutes` | After this many wrong passwords from one IP, that IP is refused for this long. |
 
-After editing, run `Restart-Service WindowsPortOpen`. To change the port, either edit `port` and restart, or run `.\WindowsPortOpen.exe install -port 23000`. Both update the firewall rule for the page.
+After editing, run `Restart-Service WindowsPortOpen`. Or rerun `install` with new values: `.\WindowsPortOpen.exe install -port 12321 -path /jasl128sadbpaisdjbs` (`-path random` picks a new random path). The firewall rule for the page follows the port. `list` shows the current page address.
 
 ## Commands
 
 ```
-WindowsPortOpen.exe install [-port N] [-password P]   install/update and start the service
+WindowsPortOpen.exe install [-port N] [-path P] [-password P]
+                                                     install/update and start the service
 WindowsPortOpen.exe uninstall [-remove-rules]         remove the service
 WindowsPortOpen.exe passwd [-password P]              change the page password
 WindowsPortOpen.exe rdp-lockdown [-yes]               close public RDP
@@ -120,7 +128,8 @@ WindowsPortOpen.exe version
 - The page is **plain HTTP**, so the password crosses the network unencrypted. Use a password made only for this tool. RDP itself still requires a Windows login.
 - Only a salted PBKDF2 hash of the password is stored.
 - Wrong passwords are rate-limited per IP (5 attempts, then a 15-minute lockout by default) and logged.
-- Unknown URLs return 404, and the page sends strict security headers.
+- The page sits on a secret path, and every other URL returns 404. This hides it from scanners. Over HTTP the path is not a secret from anyone watching the traffic; the password is what protects it.
+- The page sends strict security headers.
 
 ## Troubleshooting
 
@@ -161,7 +170,7 @@ To try the page on macOS/Linux, run it against a fake firewall that only logs:
 ```sh
 go build -o wpo . && mkdir -p dev
 WPO_DIR=dev ./wpo passwd -password test1234
-WPO_DIR=dev ./wpo run          # http://localhost:22912/
+WPO_DIR=dev ./wpo run          # prints the address, http://localhost:22912/<random path>
 ```
 
 CI runs the unit tests. It also runs `scripts/integration-test.ps1` on a Windows runner, which installs the real service, uses the page and checks the real firewall rule.

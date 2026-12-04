@@ -33,7 +33,8 @@ const usage = `WindowsPortOpen %s
 Usage: WindowsPortOpen.exe <command> [options]
 
 Setup (run in an elevated PowerShell):
-  install [-port N] [-password P]   install/update and start the Windows service
+  install [-port N] [-path P] [-password P]
+                                    install/update and start the Windows service
   uninstall [-remove-rules]         remove the service (and with -remove-rules
                                     the TRUSTED_IPS rule too)
   passwd [-password P]              change the page password
@@ -186,6 +187,7 @@ func confirm(question string) bool {
 func cmdInstall(args []string) error {
 	fs := flag.NewFlagSet("install", flag.ExitOnError)
 	port := fs.Int("port", 0, "port for the web page (default 22912, or keep the configured one)")
+	urlPath := fs.String("path", "", "URL path of the page, e.g. /jasl128sadbpaisdjbs; \"random\" makes a new one, \"/\" serves at the root (new installs get a random path; otherwise the configured one is kept)")
 	password := fs.String("password", "", "page password (asked interactively when omitted)")
 	force := fs.Bool("force", false, "install even from a folder under C:\\Users")
 	fs.Parse(args)
@@ -212,13 +214,24 @@ func cmdInstall(args []string) error {
 	cfgPath := filepath.Join(dir, configFile)
 	cfg, err := LoadConfig(cfgPath)
 	if errors.Is(err, iofs.ErrNotExist) {
-		cfg, err = DefaultConfig(), nil
+		cfg, err = NewConfig()
 	}
 	if err != nil {
 		return err
 	}
 	if *port != 0 {
 		cfg.Port = *port
+	}
+	switch *urlPath {
+	case "":
+	case "random":
+		if cfg.Path, err = randomURLPath(); err != nil {
+			return err
+		}
+	default:
+		if cfg.Path, err = normalizeURLPath(*urlPath); err != nil {
+			return err
+		}
 	}
 	if cfg.PasswordHash == "" || *password != "" {
 		pw := *password
@@ -258,14 +271,14 @@ func cmdInstall(args []string) error {
 	fmt.Printf(`
 Installed. The service %q is running and starts with Windows.
 
-  Page:    http://<this server's IP>:%d/
+  Page:    http://<this server's name or IP>:%d%s
   Rule:    Windows Firewall rule %q (managed by the service)
   Folder:  %s  (config.json, state.json, %s)
 
 Next: open the page from your computer and allow your IP, then run
   .\WindowsPortOpen.exe rdp-lockdown
 to close RDP to everyone else.
-`, serviceName, cfg.Port, cfg.RuleName, dir, logFile)
+`, serviceName, cfg.Port, cfg.Path, cfg.RuleName, dir, logFile)
 	return nil
 }
 
@@ -373,7 +386,7 @@ func cmdRun(args []string) error {
 	if err := app.Start(); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "Open http://localhost:%d/  (Ctrl+C to stop)\n", app.Cfg.Port)
+	fmt.Fprintf(os.Stderr, "Open http://localhost:%d%s  (Ctrl+C to stop)\n", app.Cfg.Port, app.Cfg.Path)
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	<-sig
@@ -395,7 +408,7 @@ func cmdPasswd(args []string) error {
 	cfgPath := filepath.Join(dir, configFile)
 	cfg, err := LoadConfig(cfgPath)
 	if errors.Is(err, iofs.ErrNotExist) {
-		cfg, err = DefaultConfig(), nil
+		cfg, err = NewConfig()
 	}
 	if err != nil {
 		return err
@@ -435,7 +448,7 @@ func cmdList(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Firewall rule %q, page on port %d\n\n", cfg.RuleName, cfg.Port)
+	fmt.Printf("Firewall rule %q, page at http://<server>:%d%s\n\n", cfg.RuleName, cfg.Port, cfg.Path)
 	if len(st.Entries) == 0 {
 		fmt.Println("No trusted addresses.")
 	} else {

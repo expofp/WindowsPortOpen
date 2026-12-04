@@ -4,7 +4,7 @@
 param([Parameter(Mandatory)][string]$Exe)
 $ErrorActionPreference = 'Stop'
 $pw = 'integration-test-pw'
-$url = 'http://127.0.0.1:22912/'
+$url = $null   # set after install: http://127.0.0.1:22912/<random path>
 $failed = $false
 
 function Check($cond, $msg) {
@@ -19,6 +19,10 @@ try {
   & $Exe install -password $pw
   Check ($LASTEXITCODE -eq 0) 'install exit code'
   Check ((Get-Service WindowsPortOpen).Status -eq 'Running') 'service is running'
+  $path = (Get-Content (Join-Path (Split-Path $Exe) 'config.json') -Raw | ConvertFrom-Json).path
+  Check ($path -match '^/[a-z0-9]{20}$') "fresh install got a random path ($path)"
+  $url = "http://127.0.0.1:22912$path"
+  Check ((Invoke-WebRequest 'http://127.0.0.1:22912/' -SkipHttpErrorCheck -UseBasicParsing).StatusCode -eq 404) '/ returns 404'
   Check ((Get-NetFirewallRule -Name WindowsPortOpen-HTTP | Get-NetFirewallPortFilter).LocalPort -eq '22912') 'listener rule opens TCP 22912'
   Check ((Get-NetFirewallRule -Name TRUSTED_IPS).Enabled -eq 'False') 'empty trusted list: rule disabled'
 

@@ -212,7 +212,7 @@ func (a *App) Sweep() {
 
 // Start opens the port in the firewall, syncs the rule and serves the page.
 func (a *App) Start() error {
-	a.Log.Printf("WindowsPortOpen %s starting: dir=%s port=%d rule=%q", version, a.Dir, a.Cfg.Port, a.Cfg.RuleName)
+	a.Log.Printf("WindowsPortOpen %s starting: dir=%s port=%d path=%s rule=%q", version, a.Dir, a.Cfg.Port, a.Cfg.Path, a.Cfg.RuleName)
 	if a.Cfg.PasswordHash == "" {
 		a.Log.Printf("WARNING: no password set; every request will be refused. Run: WindowsPortOpen.exe passwd")
 	}
@@ -244,7 +244,7 @@ func (a *App) Start() error {
 		}
 	}()
 	go a.sweepLoop()
-	a.Log.Printf("listening on http://*:%d/", a.Cfg.Port)
+	a.Log.Printf("listening on http://*:%d%s", a.Cfg.Port, a.Cfg.Path)
 	return nil
 }
 

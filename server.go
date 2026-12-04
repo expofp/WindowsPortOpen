@@ -13,6 +13,7 @@ import (
 
 type pageData struct {
 	Host     string
+	Action   string
 	ClientIP string
 	Address  string
 	Expiry   string
@@ -48,13 +49,14 @@ func clientIP(r *http.Request) string {
 }
 
 func (a *App) handleIndex(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/" {
+	if p := a.Cfg.Path; r.URL.Path != p && r.URL.Path != strings.TrimSuffix(p, "/")+"/" {
 		http.NotFound(w, r)
 		return
 	}
 	client := clientIP(r)
 	d := &pageData{
 		Host:     a.host,
+		Action:   a.Cfg.Path,
 		ClientIP: client,
 		Address:  client,
 		Expiry:   a.Cfg.DefaultExpiry,
@@ -249,7 +251,7 @@ footer{margin-top:20px;font-size:12px;color:var(--muted)}
 <p class="sub">Allow an IP address through this server's firewall.</p>
 {{if .Message}}<p class="msg ok" role="status">{{.Message}}</p>{{end}}
 {{if .Error}}<p class="msg err" role="alert">{{.Error}}</p>{{end}}
-<form method="post" action="/">
+<form method="post" action="{{.Action}}">
 <label for="address">IP address</label>
 <input id="address" name="address" value="{{.Address}}" required spellcheck="false" autocomplete="off">
 <label for="expiry">Allow for</label>
