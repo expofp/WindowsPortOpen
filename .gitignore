@@ -1,0 +1,7 @@
+*.exe
+/dist/
+/WindowsPortOpen
+config.json
+state.json
+*.log
+*.log.1
