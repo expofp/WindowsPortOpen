@@ -24,8 +24,9 @@ try {
   $url = "https://127.0.0.1:22912$path"
   Check ((Invoke-WebRequest 'https://127.0.0.1:22912/' -SkipHttpErrorCheck -SkipCertificateCheck -UseBasicParsing).StatusCode -eq 404) '/ returns 404'
   Check (Test-Path (Join-Path (Split-Path $Exe) 'cert.pem')) 'self-signed certificate created'
-  $r = Invoke-WebRequest "http://127.0.0.1:22912$path" -MaximumRedirection 0 -SkipHttpErrorCheck -UseBasicParsing
-  Check ($r.StatusCode -eq 302 -and "$($r.Headers.Location)" -eq $url) "plain http redirects to https ($($r.StatusCode) $($r.Headers.Location))"
+  $req = [Net.HttpWebRequest]::Create("http://127.0.0.1:22912$path"); $req.AllowAutoRedirect = $false
+  $resp = $req.GetResponse(); $code = [int]$resp.StatusCode; $loc = $resp.Headers['Location']; $resp.Close()
+  Check ($code -eq 302 -and $loc -eq $url) "plain http redirects to https ($code $loc)"
   Check ((Get-NetFirewallRule -Name WindowsPortOpen-HTTP | Get-NetFirewallPortFilter).LocalPort -eq '22912') 'listener rule opens TCP 22912'
   Check ((Get-NetFirewallRule -Name TRUSTED_IPS).Enabled -eq 'False') 'empty trusted list: rule disabled'
 
