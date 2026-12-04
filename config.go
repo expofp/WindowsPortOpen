@@ -31,6 +31,7 @@ const (
 type Config struct {
 	Port           int    `json:"port"`
 	Path           string `json:"path"`
+	HTTPS          bool   `json:"https"`
 	PasswordHash   string `json:"password_hash"`
 	RuleName       string `json:"rule_name"`
 	DefaultExpiry  string `json:"default_expiry"`
@@ -42,6 +43,7 @@ func DefaultConfig() *Config {
 	return &Config{
 		Port:           defaultPort,
 		Path:           "/",
+		HTTPS:          true,
 		RuleName:       defaultRuleName,
 		DefaultExpiry:  "7d",
 		MaxFailures:    5,
@@ -138,6 +140,13 @@ func LoadConfig(path string) (*Config, error) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return c, nil
+}
+
+func (c *Config) Scheme() string {
+	if c.HTTPS {
+		return "https"
+	}
+	return "http"
 }
 
 func (c *Config) Save(path string) error {

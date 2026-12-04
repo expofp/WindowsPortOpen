@@ -4,7 +4,7 @@ A small web page on a Windows server that lets you add your IP address to a Wind
 
 ![page](docs/page.png)
 
-- Open the page, e.g. `http://ssm6.example.com:22912/k3v9q0w2m8x1c7z4b6n5`. The IP field is filled in with the address you're connecting from.
+- Open the page, e.g. `https://ssm6.example.com:22912/k3v9q0w2m8x1c7z4b6n5`. The IP field is filled in with the address you're connecting from.
 - Pick how long to allow it (**7 days** by default, or 30 days, 1 year or permanent), enter the password and press **Allow**.
 - Your address is added to the firewall rule **`TRUSTED_IPS`**, which allows **all inbound traffic** (any protocol, any port) from the listed addresses.
 - **Disallow** removes the address. Expired addresses are removed automatically.
@@ -19,7 +19,7 @@ On the server, open **PowerShell as Administrator** and paste:
 irm https://raw.githubusercontent.com/expofp/WindowsPortOpen/main/install.ps1 | iex
 ```
 
-It asks for the page password, installs into `C:\WindowsPortOpen` and prints the page address. Paste the same line again later to **update** to the latest release; settings and trusted IPs are kept.
+It asks for the page password, installs into `C:\WindowsPortOpen` and prints the page address and the certificate fingerprint. Paste the same line again later to **update** to the latest release; settings and trusted IPs are kept.
 
 With options (port, path, password, folder, a specific version):
 
@@ -43,7 +43,7 @@ cd C:\WindowsPortOpen
 
 `install` does the following:
 
-1. writes `config.json` (port, secret path, password hash);
+1. writes `config.json` (port, secret path, password hash) and creates a self-signed HTTPS certificate;
 2. limits the folder to Administrators and SYSTEM (the service runs as SYSTEM from it);
 3. creates the firewall rule `WindowsPortOpen-HTTP`, which opens the page's port to everyone;
 4. creates the firewall rule `TRUSTED_IPS` (disabled while the list is empty);
@@ -77,6 +77,7 @@ All next to the `.exe` (e.g. `C:\WindowsPortOpen`):
 | `WindowsPortOpen.log` | Start/stop, every allow/disallow/expiry, failed passwords, firewall errors. Rotates to `.log.1` at 10 MB. |
 | `config.json` | Settings, see below. |
 | `state.json` | Trusted addresses with expiry times. The service rewrites the firewall rule from this. |
+| `cert.pem`, `key.pem` | Self-signed HTTPS certificate (10 years). Delete both and restart the service to make a new one. |
 
 ```powershell
 Get-Content C:\WindowsPortOpen\WindowsPortOpen.log -Tail 30 -Wait
@@ -90,6 +91,7 @@ Get-Content C:\WindowsPortOpen\WindowsPortOpen.log -Tail 30 -Wait
 {
   "port": 22912,
   "path": "/k3v9q0w2m8x1c7z4b6n5",
+  "https": true,
   "password_hash": "pbkdf2-sha256$...",
   "rule_name": "TRUSTED_IPS",
   "default_expiry": "7d",
@@ -102,6 +104,7 @@ Get-Content C:\WindowsPortOpen\WindowsPortOpen.log -Tail 30 -Wait
 |---|---|
 | `port` | Port of the web page. |
 | `path` | URL path of the page. Any other path returns 404. Generated at random on a fresh install; `/` serves the page at the root. |
+| `https` | `true` (default): HTTPS with the self-signed certificate; plain `http://` requests on the same port are redirected to `https://`. `false`: plain HTTP only. |
 | `password_hash` | Set it with `install` or `passwd`, not by hand. |
 | `rule_name` | Name of the firewall rule holding the trusted IPs. |
 | `default_expiry` | Preselected choice on the page: `7d`, `30d`, `1y` or `permanent`. |
@@ -137,10 +140,11 @@ WindowsPortOpen.exe version
 
 ## Security notes
 
-- The page is **plain HTTP**, so the password crosses the network unencrypted. Use a password made only for this tool. RDP itself still requires a Windows login.
+- The page uses **HTTPS with a self-signed certificate**, so the password and the secret path are encrypted on the network. The browser warns the first time ("connection is not private"): click *Advanced → Proceed*. To make sure you're talking to your server and not to someone intercepting the connection, compare the certificate's SHA-256 fingerprint in the browser with the one `install` printed (it's also in the log at every start).
+- Use a password made only for this tool. RDP itself still requires a Windows login.
 - Only a salted PBKDF2 hash of the password is stored.
 - Wrong passwords are rate-limited per IP (5 attempts, then a 15-minute lockout by default) and logged.
-- The page sits on a secret path, and every other URL returns 404. This hides it from scanners. Over HTTP the path is not a secret from anyone watching the traffic; the password is what protects it.
+- The page sits on a secret path, and every other URL returns 404. This hides it from scanners.
 - The page sends strict security headers.
 
 ## Troubleshooting
@@ -181,9 +185,9 @@ To try the page on macOS/Linux, run it against a fake firewall that only logs:
 ```sh
 go build -o wpo . && mkdir -p dev
 WPO_DIR=dev ./wpo passwd -password test1234
-WPO_DIR=dev ./wpo run          # prints the address, http://localhost:22912/<random path>
+WPO_DIR=dev ./wpo run          # prints the address, https://localhost:22912/<random path>
 ```
 
-CI runs the unit tests. It also runs `scripts/integration-test.ps1` on a Windows runner, which installs the real service, uses the page and checks the real firewall rule.
+CI runs the unit tests. It also runs `scripts/integration-test.ps1` on a Windows runner, which installs the real service, uses the page and checks the real firewall rule. After each release, the one-line installer is tested in Windows PowerShell 5.1 against the published download.
 
 **Releasing:** push a tag (`git tag v1.0.0 && git push origin v1.0.0`). The release workflow builds `WindowsPortOpen.exe` (amd64 and arm64) and attaches it to a GitHub release, which is the download link used above.

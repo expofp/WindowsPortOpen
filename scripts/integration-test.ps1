@@ -4,14 +4,14 @@
 param([Parameter(Mandatory)][string]$Exe)
 $ErrorActionPreference = 'Stop'
 $pw = 'integration-test-pw'
-$url = $null   # set after install: http://127.0.0.1:22912/<random path>
+$url = $null   # set after install: https://127.0.0.1:22912/<random path>
 $failed = $false
 
 function Check($cond, $msg) {
   if ($cond) { Write-Host "ok   $msg" } else { Write-Host "FAIL $msg"; $script:failed = $true }
 }
 function Post($fields) {
-  Invoke-WebRequest $url -Method Post -Body $fields -SkipHttpErrorCheck -UseBasicParsing
+  Invoke-WebRequest $url -Method Post -Body $fields -SkipHttpErrorCheck -SkipCertificateCheck -UseBasicParsing
 }
 function RuleAddrs { (Get-NetFirewallRule -Name TRUSTED_IPS | Get-NetFirewallAddressFilter).RemoteAddress }
 
@@ -21,12 +21,15 @@ try {
   Check ((Get-Service WindowsPortOpen).Status -eq 'Running') 'service is running'
   $path = (Get-Content (Join-Path (Split-Path $Exe) 'config.json') -Raw | ConvertFrom-Json).path
   Check ($path -match '^/[a-z0-9]{20}$') "fresh install got a random path ($path)"
-  $url = "http://127.0.0.1:22912$path"
-  Check ((Invoke-WebRequest 'http://127.0.0.1:22912/' -SkipHttpErrorCheck -UseBasicParsing).StatusCode -eq 404) '/ returns 404'
+  $url = "https://127.0.0.1:22912$path"
+  Check ((Invoke-WebRequest 'https://127.0.0.1:22912/' -SkipHttpErrorCheck -SkipCertificateCheck -UseBasicParsing).StatusCode -eq 404) '/ returns 404'
+  Check (Test-Path (Join-Path (Split-Path $Exe) 'cert.pem')) 'self-signed certificate created'
+  $r = Invoke-WebRequest "http://127.0.0.1:22912$path" -MaximumRedirection 0 -SkipHttpErrorCheck -UseBasicParsing
+  Check ($r.StatusCode -eq 302 -and "$($r.Headers.Location)" -eq $url) "plain http redirects to https ($($r.StatusCode) $($r.Headers.Location))"
   Check ((Get-NetFirewallRule -Name WindowsPortOpen-HTTP | Get-NetFirewallPortFilter).LocalPort -eq '22912') 'listener rule opens TCP 22912'
   Check ((Get-NetFirewallRule -Name TRUSTED_IPS).Enabled -eq 'False') 'empty trusted list: rule disabled'
 
-  $r = Invoke-WebRequest $url -UseBasicParsing
+  $r = Invoke-WebRequest $url -SkipCertificateCheck -UseBasicParsing
   Check ($r.StatusCode -eq 200 -and $r.Content -match 'value="127.0.0.1"') 'page served, address prefilled'
 
   $r = Post @{ address = '203.0.113.7'; expiry = '7d'; password = 'wrong'; action = 'allow' }
@@ -43,8 +46,11 @@ try {
   Check (($addrs -contains '198.51.100.0/255.255.255.0') -or ($addrs -contains '198.51.100.0/24')) 'rule has 198.51.100.0/24'
   Check ((Get-NetFirewallRule -Name TRUSTED_IPS | Get-NetFirewallPortFilter).Protocol -eq 'Any') 'rule covers all protocols'
 
+  $fp1 = Get-FileHash (Join-Path (Split-Path $Exe) 'cert.pem')
   Restart-Service WindowsPortOpen
   Start-Sleep -Seconds 3
+  Check ((Get-FileHash (Join-Path (Split-Path $Exe) 'cert.pem')).Hash -eq $fp1.Hash) 'certificate kept across restarts'
+  Check ((Invoke-WebRequest $url -SkipCertificateCheck -UseBasicParsing).StatusCode -eq 200) 'https works after restart'
   Check ((RuleAddrs) -contains '203.0.113.7') 'state survives a service restart'
 
   & $Exe deny 203.0.113.7

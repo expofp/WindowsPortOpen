@@ -1,9 +1,12 @@
 package main
 
 import (
+	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -333,5 +336,70 @@ func TestSecretPath(t *testing.T) {
 	h.ServeHTTP(w, r)
 	if w.Code != 404 || env.rule().Enabled {
 		t.Errorf("POST / must be 404 and change nothing, got %d", w.Code)
+	}
+}
+
+func TestEnsureCertIsReused(t *testing.T) {
+	dir := t.TempDir()
+	_, fp1, created1, err := ensureCert(dir)
+	if err != nil || !created1 {
+		t.Fatalf("first ensureCert: created=%v err=%v", created1, err)
+	}
+	_, fp2, created2, err := ensureCert(dir)
+	if err != nil || created2 || fp1 != fp2 {
+		t.Fatalf("second ensureCert must reuse the certificate: created=%v %s vs %s, %v", created2, fp1, fp2, err)
+	}
+	if len(fp1) != 95 {
+		t.Errorf("fingerprint %q", fp1)
+	}
+}
+
+func TestHTTPSServer(t *testing.T) {
+	env := newTestEnv(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	env.app.Cfg.Port = port
+	env.app.Cfg.Path = "/secret"
+	if err := env.app.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer env.app.Stop()
+
+	client := &http.Client{
+		Transport:     &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	base := fmt.Sprintf("127.0.0.1:%d", port)
+
+	resp, err := client.Get("https://" + base + "/secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 || resp.TLS == nil {
+		t.Fatalf("https: %d, tls=%v", resp.StatusCode, resp.TLS != nil)
+	}
+
+	resp, err = client.Get("http://" + base + "/secret?x=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if loc := resp.Header.Get("Location"); resp.StatusCode != http.StatusFound || loc != "https://"+base+"/secret?x=1" {
+		t.Fatalf("plain http: %d Location=%q", resp.StatusCode, loc)
+	}
+
+	form := url.Values{"address": {"198.51.100.23"}, "expiry": {"7d"}, "password": {"secret-pw"}, "action": {"allow"}}
+	resp, err = client.PostForm("https://"+base+"/secret", form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !env.rule().Enabled {
+		t.Fatalf("allow over https: %d", resp.StatusCode)
 	}
 }

@@ -50,7 +50,7 @@ Other:
   run                               run in this console instead of as a service
   version
 
-Files next to the .exe: config.json, state.json, WindowsPortOpen.log
+Files next to the .exe: config.json, state.json, cert.pem, key.pem, WindowsPortOpen.log
 `
 
 func main() {
@@ -261,6 +261,14 @@ func cmdInstall(args []string) error {
 	if err := secureDir(dir); err != nil {
 		fmt.Printf("warning: could not restrict access to %s: %v\n", dir, err)
 	}
+	fingerprint := ""
+	if cfg.HTTPS {
+		_, fp, _, err := ensureCert(dir)
+		if err != nil {
+			return fmt.Errorf("TLS certificate: %w", err)
+		}
+		fingerprint = fmt.Sprintf("\n  Certificate (self-signed) SHA-256 fingerprint:\n           %s\n           Your browser will warn once; you may compare this fingerprint.\n", fp)
+	}
 	if err := serviceInstall(exe); err != nil {
 		return err
 	}
@@ -272,15 +280,15 @@ func cmdInstall(args []string) error {
 	fmt.Printf(`
 Installed. The service %q is running and starts with Windows.
 
-  Page:    http://%s:%d%s
+  Page:    %s://%s:%d%s
            (or use the server's public IP / DNS name instead of %s)
-  Rule:    Windows Firewall rule %q (managed by the service)
+%s  Rule:    Windows Firewall rule %q (managed by the service)
   Folder:  %s  (config.json, state.json, %s)
 
 Next: open the page from your computer and allow your IP, then run
   .\WindowsPortOpen.exe rdp-lockdown
 to close RDP to everyone else.
-`, serviceName, host, cfg.Port, cfg.Path, host, cfg.RuleName, dir, logFile)
+`, serviceName, cfg.Scheme(), host, cfg.Port, cfg.Path, host, fingerprint, cfg.RuleName, dir, logFile)
 	return nil
 }
 
@@ -388,7 +396,7 @@ func cmdRun(args []string) error {
 	if err := app.Start(); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "Open http://localhost:%d%s  (Ctrl+C to stop)\n", app.Cfg.Port, app.Cfg.Path)
+	fmt.Fprintf(os.Stderr, "Open %s://localhost:%d%s  (Ctrl+C to stop)\n", app.Cfg.Scheme(), app.Cfg.Port, app.Cfg.Path)
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	<-sig
@@ -450,7 +458,7 @@ func cmdList(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Firewall rule %q, page at http://<server>:%d%s\n\n", cfg.RuleName, cfg.Port, cfg.Path)
+	fmt.Printf("Firewall rule %q, page at %s://<server>:%d%s\n\n", cfg.RuleName, cfg.Scheme(), cfg.Port, cfg.Path)
 	if len(st.Entries) == 0 {
 		fmt.Println("No trusted addresses.")
 	} else {

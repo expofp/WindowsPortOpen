@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -33,9 +34,11 @@ type App struct {
 	applied   []string
 	appliedOK bool
 
-	srv  *http.Server
-	stop chan struct{}
-	done chan struct{}
+	srv      *http.Server
+	redirSrv *http.Server
+	ln       net.Listener
+	stop     chan struct{}
+	done     chan struct{}
 }
 
 func NewApp(dir string, cfg *Config, st *State, fw Firewall, logger *log.Logger) *App {
@@ -227,24 +230,48 @@ func (a *App) Start() error {
 	}
 	a.Init()
 
-	a.srv = &http.Server{
-		Handler:           a.Handler(),
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       60 * time.Second,
-		MaxHeaderBytes:    16 << 10,
-		ErrorLog:          a.Log,
+	newServer := func(h http.Handler) *http.Server {
+		return &http.Server{
+			Handler:           h,
+			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       30 * time.Second,
+			WriteTimeout:      30 * time.Second,
+			IdleTimeout:       60 * time.Second,
+			MaxHeaderBytes:    16 << 10,
+			ErrorLog:          log.New(quietWriter{a.Log.Writer()}, a.Log.Prefix(), a.Log.Flags()),
+		}
+	}
+	serve := func(name string, run func() error) {
+		go func() {
+			if err := run(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				a.Log.Printf("FATAL: %s stopped: %v", name, err)
+				os.Exit(1) // the service is set to restart on failure
+			}
+		}()
+	}
+	a.ln = ln
+	a.srv = newServer(a.Handler())
+	if a.Cfg.HTTPS {
+		cert, fp, created, err := ensureCert(a.Dir)
+		if err != nil {
+			ln.Close()
+			return fmt.Errorf("TLS certificate: %w", err)
+		}
+		if created {
+			a.Log.Printf("created a new self-signed certificate (%s, %s)", certFile, keyFile)
+		}
+		a.Log.Printf("certificate SHA-256 fingerprint: %s", fp)
+		split := newSplitListener(ln)
+		a.srv.TLSConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+		a.redirSrv = newServer(http.HandlerFunc(redirectToHTTPS))
+		serve("web server", func() error { return a.srv.ServeTLS(split.tls, "", "") })
+		serve("http redirect", func() error { return a.redirSrv.Serve(split.http) })
+	} else {
+		serve("web server", func() error { return a.srv.Serve(ln) })
 	}
 	a.stop, a.done = make(chan struct{}), make(chan struct{})
-	go func() {
-		if err := a.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			a.Log.Printf("FATAL: web server stopped: %v", err)
-			os.Exit(1) // the service is set to restart on failure
-		}
-	}()
 	go a.sweepLoop()
-	a.Log.Printf("listening on http://*:%d%s", a.Cfg.Port, a.Cfg.Path)
+	a.Log.Printf("listening on %s://*:%d%s", a.Cfg.Scheme(), a.Cfg.Port, a.Cfg.Path)
 	return nil
 }
 
@@ -268,6 +295,12 @@ func (a *App) Stop() {
 	defer cancel()
 	if a.srv != nil {
 		_ = a.srv.Shutdown(ctx)
+	}
+	if a.redirSrv != nil {
+		_ = a.redirSrv.Shutdown(ctx)
+	}
+	if a.ln != nil {
+		a.ln.Close()
 	}
 	if a.stop != nil {
 		close(a.stop)

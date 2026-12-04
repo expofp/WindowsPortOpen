@@ -28,3 +28,33 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes
+
+  # After publishing: the one-line installer, in Windows PowerShell 5.1 like
+  # on a real server, downloading the release just published.
+  one-line-installer:
+    needs: release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
+          [Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }   # self-signed
+          function Status($u) {
+            $req = [Net.HttpWebRequest]::Create($u); $req.AllowAutoRedirect = $false
+            try { $resp = $req.GetResponse() } catch [Net.WebException] { $resp = $_.Exception.Response }
+            $code = [int]$resp.StatusCode; $resp.Close(); $code
+          }
+          & ([scriptblock]::Create((Get-Content -Raw .\install.ps1))) -Version $env:GITHUB_REF_NAME -Port 12321 -Path /ci-one-liner -Password 'one-liner-test-pw'
+          $running = (Get-Service WindowsPortOpen).Status -eq 'Running'
+          $page = (Status https://127.0.0.1:12321/ci-one-liner) -eq 200
+          $root = (Status https://127.0.0.1:12321/) -eq 404
+          $redirect = (Status http://127.0.0.1:12321/ci-one-liner) -eq 302
+          Write-Host "running: $running, page 200: $page, / 404: $root, http 302: $redirect"
+          # running it again is an update: same settings, service back up
+          & ([scriptblock]::Create((Get-Content -Raw .\install.ps1))) -Version $env:GITHUB_REF_NAME
+          $again = (Get-Service WindowsPortOpen).Status -eq 'Running' -and (Status https://127.0.0.1:12321/ci-one-liner) -eq 200
+          Write-Host "after re-run: $again"
+          & C:\WindowsPortOpen\WindowsPortOpen.exe uninstall -remove-rules
+          if (-not ($running -and $page -and $root -and $redirect -and $again)) { exit 1 }
