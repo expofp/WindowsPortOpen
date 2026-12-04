@@ -268,17 +268,19 @@ func cmdInstall(args []string) error {
 	if err := serviceStart(); err != nil {
 		return fmt.Errorf("%w (see %s)", err, filepath.Join(dir, logFile))
 	}
+	host, _ := os.Hostname()
 	fmt.Printf(`
 Installed. The service %q is running and starts with Windows.
 
-  Page:    http://<this server's name or IP>:%d%s
+  Page:    http://%s:%d%s
+           (or use the server's public IP / DNS name instead of %s)
   Rule:    Windows Firewall rule %q (managed by the service)
   Folder:  %s  (config.json, state.json, %s)
 
 Next: open the page from your computer and allow your IP, then run
   .\WindowsPortOpen.exe rdp-lockdown
 to close RDP to everyone else.
-`, serviceName, cfg.Port, cfg.Path, cfg.RuleName, dir, logFile)
+`, serviceName, host, cfg.Port, cfg.Path, host, cfg.RuleName, dir, logFile)
 	return nil
 }
 

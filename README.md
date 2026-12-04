@@ -13,21 +13,33 @@ It's a single `.exe` with no dependencies. It runs as a Windows service and keep
 
 ## Install
 
-On the server, in **PowerShell run as Administrator**:
+On the server, open **PowerShell as Administrator** and paste:
+
+```powershell
+irm https://raw.githubusercontent.com/expofp/WindowsPortOpen/main/install.ps1 | iex
+```
+
+It asks for the page password, installs into `C:\WindowsPortOpen` and prints the page address. Paste the same line again later to **update** to the latest release; settings and trusted IPs are kept.
+
+With options (port, path, password, folder, a specific version):
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/expofp/WindowsPortOpen/main/install.ps1))) -Port 12321 -Path /jasl128sadbpaisdjbs
+```
+
+<details><summary>Manual install, without the script</summary>
 
 ```powershell
 [Net.ServicePointManager]::SecurityProtocol = 'Tls12'   # needed on Server 2016
 New-Item -ItemType Directory C:\WindowsPortOpen -Force | Out-Null
-Invoke-WebRequest https://github.com/expofp/WindowsPortOpen/releases/latest/download/WindowsPortOpen.exe -OutFile C:\WindowsPortOpen\WindowsPortOpen.exe
+Invoke-WebRequest https://github.com/expofp/WindowsPortOpen/releases/latest/download/WindowsPortOpen.exe -OutFile C:\WindowsPortOpen\WindowsPortOpen.exe -UseBasicParsing
 cd C:\WindowsPortOpen
-.\WindowsPortOpen.exe install                 # asks for the page password
+.\WindowsPortOpen.exe install
 ```
 
-`install` prints the page address. The page lives on a **random secret path** like `/k3v9q0w2m8x1c7z4b6n5`, and every other URL returns 404, so scanners can't find it. Bookmark the address or share it with your team. To choose the port or path yourself:
+</details>
 
-```powershell
-.\WindowsPortOpen.exe install -port 12321 -path /jasl128sadbpaisdjbs
-```
+`install` prints the page address. The page lives on a **random secret path** like `/k3v9q0w2m8x1c7z4b6n5`, and every other URL returns 404, so scanners can't find it. Bookmark the address or share it with your team. To choose the port or path yourself, use the options form above, or later run `.\WindowsPortOpen.exe install -port 12321 -path /jasl128sadbpaisdjbs` in `C:\WindowsPortOpen`.
 
 `install` does the following:
 
@@ -149,11 +161,10 @@ Then delete the folder.
 
 ## Update
 
+Paste the install line again:
+
 ```powershell
-cd C:\WindowsPortOpen
-Stop-Service WindowsPortOpen
-Invoke-WebRequest https://github.com/expofp/WindowsPortOpen/releases/latest/download/WindowsPortOpen.exe -OutFile WindowsPortOpen.exe
-Start-Service WindowsPortOpen
+irm https://raw.githubusercontent.com/expofp/WindowsPortOpen/main/install.ps1 | iex
 ```
 
 ## Development
