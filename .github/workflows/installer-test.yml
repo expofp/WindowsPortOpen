@@ -1,0 +1,58 @@
+name: Installer test
+
+# The one-line installer in Windows PowerShell 5.1, like on a real server,
+# downloading a published release. Runs after every release; can also be
+# started by hand for any version.
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release tag, e.g. v0.2.0, or latest
+        default: latest
+
+jobs:
+  one-line-installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - shell: powershell
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Trust the self-signed certificate for the test's own requests only
+          # (a compiled callback: script-block callbacks break on .NET threads).
+          Add-Type -TypeDefinition @"
+          using System.Net.Security;
+          using System.Security.Cryptography.X509Certificates;
+          public static class TrustAll {
+            public static bool Ok(object s, X509Certificate c, X509Chain ch, SslPolicyErrors e) { return true; }
+          }
+          "@
+          $trustAll = [Delegate]::CreateDelegate([Net.Security.RemoteCertificateValidationCallback], [TrustAll].GetMethod('Ok'))
+          [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+          function Status($u) {
+            $req = [Net.HttpWebRequest]::Create($u)
+            $req.AllowAutoRedirect = $false
+            $req.ServerCertificateValidationCallback = $trustAll
+            try { $resp = $req.GetResponse() } catch [Net.WebException] { $resp = $_.Exception.Response }
+            if (-not $resp) { return 0 }
+            $code = [int]$resp.StatusCode; $resp.Close(); $code
+          }
+          & ([scriptblock]::Create((Get-Content -Raw .\install.ps1))) -Version $env:VERSION -Port 12321 -Path /ci-one-liner -Password 'one-liner-test-pw'
+          $running = (Get-Service WindowsPortOpen).Status -eq 'Running'
+          $page = (Status https://127.0.0.1:12321/ci-one-liner) -eq 200
+          $root = (Status https://127.0.0.1:12321/) -eq 404
+          $redirect = (Status http://127.0.0.1:12321/ci-one-liner) -eq 302
+          Write-Host "running: $running, page 200: $page, / 404: $root, http 302: $redirect"
+          # running it again is an update: same settings, service back up
+          & ([scriptblock]::Create((Get-Content -Raw .\install.ps1))) -Version $env:VERSION
+          $again = (Get-Service WindowsPortOpen).Status -eq 'Running' -and (Status https://127.0.0.1:12321/ci-one-liner) -eq 200
+          Write-Host "after re-run: $again"
+          & C:\WindowsPortOpen\WindowsPortOpen.exe uninstall -remove-rules
+          if (-not ($running -and $page -and $root -and $redirect -and $again)) { exit 1 }
